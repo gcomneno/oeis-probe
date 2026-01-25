@@ -30,7 +30,9 @@ def _default_cache_db() -> Path:
     return Path.home() / ".cache" / "oeis_probe" / "oeis_cache.sqlite"
 
 
-def _hits_from_online(terms: Sequence[int], payload: object, *, max_hits: int, rank: str) -> list[OeisHit]:
+def _hits_from_online(
+    terms: Sequence[int], payload: object, *, max_hits: int, rank: str
+) -> list[OeisHit]:
     """
     Backward-compatible wrapper: some versions accept `rank=...`, others don't.
     """
@@ -214,7 +216,7 @@ def cmd_probe(ns: argparse.Namespace) -> int:
             exp = d["expected"]
             hay = d["hay_index"]
             print(
-                f"[explain] top {top.a_number}: first mismatch at query[{qi}] (#{qi+1}) -> got {got}; expected {exp} (hit data index {hay})",
+                f"[explain] top {top.a_number}: first mismatch at query[{qi}] (#{qi + 1}) -> got {got}; expected {exp} (hit data index {hay})",
                 file=sys.stderr,
             )
         elif d.get("status") == "full_match":
@@ -257,11 +259,15 @@ def cmd_index(ns: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="oeis-probe", description="Tiny OEIS helper for sequence fingerprinting.")
+    p = argparse.ArgumentParser(
+        prog="oeis-probe", description="Tiny OEIS helper for sequence fingerprinting."
+    )
     sub = p.add_subparsers(dest="cmd", required=False)
 
     # probe (default)
-    p.add_argument("terms", nargs="?", help='Comma or space separated integer terms, e.g. "0,1,1,2,3,5"')
+    p.add_argument(
+        "terms", nargs="?", help='Comma or space separated integer terms, e.g. "0,1,1,2,3,5"'
+    )
     p.add_argument("--max-hits", type=int, default=10)
     p.add_argument("--rank", choices=["strict", "prefer-early"], default="strict")
     p.add_argument("--oeis-base", default=DEFAULT_OEIS_BASE)
@@ -282,7 +288,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--offline-names", default=None)
 
     # offline index controls
-    p.add_argument("--offline-index", default=None, help="SQLite offline index created by 'oeis-probe index'.")
+    p.add_argument(
+        "--offline-index", default=None, help="SQLite offline index created by 'oeis-probe index'."
+    )
     p.add_argument("--index-max-candidates", type=int, default=400)
     p.add_argument("--index-grams", type=int, default=3)
 
@@ -304,9 +312,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_index.add_argument("--stripped", required=True, help="Path to stripped or stripped.gz")
     p_index.add_argument("--out", required=True, help="Output SQLite DB path")
     p_index.add_argument("--k", type=int, default=10, help="k-gram length (default: 10)")
-    p_index.add_argument("--max-terms", type=int, default=200, help="Stored terms per sequence (default: 200)")
-    p_index.add_argument("--max-positions", type=int, default=20, help="Max start positions for grams (default: 20)")
-    p_index.add_argument("--limit", type=int, default=None, help="Limit number of sequences (debug/dev)")
+    p_index.add_argument(
+        "--max-terms", type=int, default=200, help="Stored terms per sequence (default: 200)"
+    )
+    p_index.add_argument(
+        "--max-positions", type=int, default=20, help="Max start positions for grams (default: 20)"
+    )
+    p_index.add_argument(
+        "--limit", type=int, default=None, help="Limit number of sequences (debug/dev)"
+    )
     p_index.add_argument("--progress-every", type=int, default=5000, help="Progress print cadence")
 
     return p
