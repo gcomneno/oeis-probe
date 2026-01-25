@@ -22,7 +22,15 @@ def test_offline_index_build_and_search(tmp_path: Path) -> None:
     )
 
     db = tmp_path / "oeis_index.sqlite"
-    build_offline_index(stripped_path=stripped, index_db=db, k=6, max_terms=50, max_positions=10, limit=None, progress_every=0)
+    build_offline_index(
+        stripped_path=stripped,
+        index_db=db,
+        k=6,
+        max_terms=50,
+        max_positions=10,
+        limit=None,
+        progress_every=0,
+    )
 
     # Search Fibonacci prefix
     hits = search_offline_index([0, 1, 1, 2, 3, 5, 8, 13], db, max_hits=5, rank="prefer-early")
