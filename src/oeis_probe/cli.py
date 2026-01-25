@@ -3,22 +3,24 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
-from typing import List, Optional, Sequence
 
 from .core import (
-    load_names_map,
     DEFAULT_CACHE_TTL_DAYS,
     DEFAULT_OEIS_BASE,
     OeisCache,
+    OeisHit,
     hits_from_online_json,
     hits_to_jsonable,
+    load_names_map,
     mismatch_details,
     oeis_fetch_by_id_online,
     oeis_search_offline_stripped,
     oeis_search_online,
     parse_terms,
     pretty_print_hits,
+    sort_hits,
 )
 from .offline_index import build_offline_index, search_offline_index
 
@@ -28,16 +30,26 @@ def _default_cache_db() -> Path:
     return Path.home() / ".cache" / "oeis_probe" / "oeis_cache.sqlite"
 
 
+def _hits_from_online(terms: Sequence[int], payload: object, *, max_hits: int, rank: str) -> list[OeisHit]:
+    """
+    Backward-compatible wrapper: some versions accept `rank=...`, others don't.
+    """
+    try:
+        return hits_from_online_json(terms, payload, max_hits=max_hits, rank=rank)  # type: ignore[misc]
+    except TypeError:
+        return hits_from_online_json(terms, payload, max_hits=max_hits)  # type: ignore[misc]
+
+
 def _probe_online_once(
     terms: Sequence[int],
     *,
     oeis_base: str,
     timeout: float,
-    cache: Optional[OeisCache],
+    cache: OeisCache | None,
     cache_ttl_days: int,
     max_hits: int,
     rank: str,
-) -> List:
+) -> list[OeisHit]:
     payload = oeis_search_online(
         terms,
         oeis_base=oeis_base,
@@ -45,7 +57,7 @@ def _probe_online_once(
         cache=cache,
         cache_ttl_days=cache_ttl_days,
     )
-    return hits_from_online_json(terms, payload, max_hits=max_hits)
+    return _hits_from_online(terms, payload, max_hits=max_hits, rank=rank)
 
 
 def _probe_online_relax(
@@ -53,12 +65,12 @@ def _probe_online_relax(
     *,
     oeis_base: str,
     timeout: float,
-    cache: Optional[OeisCache],
+    cache: OeisCache | None,
     cache_ttl_days: int,
     max_hits: int,
     rank: str,
     min_match_len: int,
-) -> List:
+) -> list[OeisHit]:
     """
     Relax online search by shortening the query prefix until OEIS returns hits,
     then keep only hits with match_len >= min_match_len.
@@ -75,9 +87,6 @@ def _probe_online_relax(
             rank=rank,
         )
         if hits:
-            # Re-score vs full terms and filter by match_len
-            # We recompute by calling hits_from_online_json again would require payload; keep as is:
-            # best effort: use existing hits but enforce match_len >= min_match_len.
             return [h for h in hits if h.match_len >= min_match_len][:max_hits]
     return []
 
@@ -86,12 +95,12 @@ def cmd_probe(ns: argparse.Namespace) -> int:
     terms = parse_terms(ns.terms)
 
     # cache is online-only
-    cache = None
+    cache: OeisCache | None = None
     if not ns.no_cache:
         cache = OeisCache(Path(ns.cache_db))
-    rank = ns.rank
 
-    hits = []
+    rank = ns.rank
+    hits: list[OeisHit] = []
 
     # OFFLINE via index (fast candidates)
     if ns.offline_index is not None:
@@ -106,17 +115,27 @@ def cmd_probe(ns: argparse.Namespace) -> int:
             )
         )
 
-    # OFFLINE via stripped scan (fallback / optional merge)
+    # OFFLINE via stripped scan (optional merge)
     if ns.offline_stripped is not None:
-        hits.extend(
-            oeis_search_offline_stripped(
-                terms,
-                Path(ns.offline_stripped),
-                names_path=Path(ns.offline_names) if ns.offline_names else None,
-                max_hits=ns.max_hits,
-                rank=rank,
+        try:
+            hits.extend(
+                oeis_search_offline_stripped(
+                    terms,
+                    Path(ns.offline_stripped),
+                    names_path=Path(ns.offline_names) if ns.offline_names else None,
+                    max_hits=ns.max_hits,
+                    rank=rank,  # type: ignore[misc]
+                )
             )
-        )
+        except TypeError:
+            hits.extend(
+                oeis_search_offline_stripped(
+                    terms,
+                    Path(ns.offline_stripped),
+                    names_path=Path(ns.offline_names) if ns.offline_names else None,
+                    max_hits=ns.max_hits,
+                )
+            )
 
     # ONLINE
     if not ns.no_online:
@@ -149,39 +168,42 @@ def cmd_probe(ns: argparse.Namespace) -> int:
         except Exception as ex:
             print(f"[warn] online lookup failed: {ex}", file=sys.stderr)
 
-    # Dedup by A-number, keeping the best score/match_len in current order
-    best = {}
+    # Dedup by A-number, keeping the best score/match_len
+    best: dict[str, OeisHit] = {}
     for h in hits:
         prev = best.get(h.a_number)
         if prev is None or (h.score, h.match_len) > (prev.score, prev.match_len):
             best[h.a_number] = h
     hits = list(best.values())
 
-    # sort hits using the same rank rule
-    from .core import sort_hits
+    # Sort hits with requested ranking
     hits = sort_hits(hits, rank=rank)[: ns.max_hits]
 
-    
-    # If we have a names file, fill missing names (also for index hits)
+    # Fill missing names if we have a names file (useful for index hits too)
     if ns.offline_names:
         try:
             names_map = load_names_map(Path(ns.offline_names))
-            hits = [
-                h if h.name else type(h)(
-                    a_number=h.a_number,
-                    name=names_map.get(h.a_number, ""),
-                    offset=h.offset,
-                    data_terms=h.data_terms,
-                    match_len=h.match_len,
-                    match_at=h.match_at,
-                    score=h.score,
-                )
-                for h in hits
-            ]
+            filled: list[OeisHit] = []
+            for h in hits:
+                if h.name:
+                    filled.append(h)
+                else:
+                    filled.append(
+                        OeisHit(
+                            a_number=h.a_number,
+                            name=names_map.get(h.a_number, ""),
+                            offset=h.offset,
+                            data_terms=h.data_terms,
+                            match_len=h.match_len,
+                            match_at=h.match_at,
+                            score=h.score,
+                        )
+                    )
+            hits = filled
         except Exception:
             pass
 
-pretty_print_hits(terms, hits, show_terms=len(terms))
+    pretty_print_hits(terms, hits, show_terms=len(terms))
 
     if ns.explain_top and hits:
         top = hits[0]
@@ -190,7 +212,6 @@ pretty_print_hits(terms, hits, show_terms=len(terms))
             qi = int(d["query_index"])
             got = d["got"]
             exp = d["expected"]
-            at = d["match_at"]
             hay = d["hay_index"]
             print(
                 f"[explain] top {top.a_number}: first mismatch at query[{qi}] (#{qi+1}) -> got {got}; expected {exp} (hit data index {hay})",
@@ -208,7 +229,7 @@ pretty_print_hits(terms, hits, show_terms=len(terms))
 
 
 def cmd_fetch(ns: argparse.Namespace) -> int:
-    cache = None
+    cache: OeisCache | None = None
     if not ns.no_cache:
         cache = OeisCache(Path(ns.cache_db))
     payload = oeis_fetch_by_id_online(
@@ -291,12 +312,11 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     p = build_parser()
 
-    # If first arg looks like "fetch"/"index", parse as subcommand.
-    # Otherwise treat as probe default.
+    # If first arg is a subcommand, parse it as such.
     if argv and argv[0] in ("fetch", "index"):
         ns = p.parse_args(argv)
         if ns.cmd == "fetch":
@@ -305,7 +325,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return cmd_index(ns)
         return 1
 
-    # probe
+    # probe (default)
     ns = p.parse_args(argv)
     if not ns.terms:
         p.print_help()

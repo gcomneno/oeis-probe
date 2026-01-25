@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .core import OeisHit, best_subsequence_match, eprint, open_text_maybe_gz, sort_hits
 
@@ -15,8 +15,8 @@ class OfflineIndexMeta:
     max_positions: int
 
 
-def _parse_terms_from_rest(rest: str, max_terms: int) -> List[int]:
-    out: List[int] = []
+def _parse_terms_from_rest(rest: str, max_terms: int) -> list[int]:
+    out: list[int] = []
     for tok in rest.split(","):
         if not tok:
             continue
@@ -29,8 +29,8 @@ def _parse_terms_from_rest(rest: str, max_terms: int) -> List[int]:
     return out
 
 
-def _make_grams(terms: Sequence[int], k: int, max_positions: int) -> List[Tuple[int, str]]:
-    grams: List[Tuple[int, str]] = []
+def _make_grams(terms: Sequence[int], k: int, max_positions: int) -> list[tuple[int, str]]:
+    grams: list[tuple[int, str]] = []
     if k <= 0:
         return grams
     limit = min(max_positions, max(0, len(terms) - k))
@@ -78,8 +78,13 @@ def init_index_db(db_path: Path) -> None:
 def write_meta(db_path: Path, meta: OfflineIndexMeta) -> None:
     with sqlite3.connect(db_path) as con:
         con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", ("k", str(meta.k)))
-        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", ("max_terms", str(meta.max_terms)))
-        con.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", ("max_positions", str(meta.max_positions)))
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", ("max_terms", str(meta.max_terms))
+        )
+        con.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+            ("max_positions", str(meta.max_positions)),
+        )
         con.commit()
 
 
@@ -87,7 +92,11 @@ def read_meta(db_path: Path) -> OfflineIndexMeta:
     with sqlite3.connect(db_path) as con:
         rows = dict(con.execute("SELECT key, value FROM meta").fetchall())
     try:
-        return OfflineIndexMeta(k=int(rows.get("k", "10")), max_terms=int(rows.get("max_terms", "200")), max_positions=int(rows.get("max_positions", "20")))
+        return OfflineIndexMeta(
+            k=int(rows.get("k", "10")),
+            max_terms=int(rows.get("max_terms", "200")),
+            max_positions=int(rows.get("max_positions", "20")),
+        )
     except Exception:
         return OfflineIndexMeta(k=10, max_terms=200, max_positions=20)
 
@@ -99,7 +108,7 @@ def build_offline_index(
     k: int = 10,
     max_terms: int = 200,
     max_positions: int = 20,
-    limit: Optional[int] = None,
+    limit: int | None = None,
     progress_every: int = 5000,
 ) -> None:
     """
@@ -114,8 +123,8 @@ def build_offline_index(
     init_index_db(index_db)
     write_meta(index_db, OfflineIndexMeta(k=k, max_terms=max_terms, max_positions=max_positions))
 
-    seq_rows: List[Tuple[str, str]] = []
-    gram_rows: List[Tuple[str, str, int]] = []
+    seq_rows: list[tuple[str, str]] = []
+    gram_rows: list[tuple[str, str, int]] = []
 
     def flush() -> None:
         nonlocal seq_rows, gram_rows
@@ -158,7 +167,9 @@ def build_offline_index(
 
             scanned += 1
             if progress_every and scanned % progress_every == 0:
-                eprint(f"[index] scanned={scanned} seq_rows={len(seq_rows)} gram_rows={len(gram_rows)}")
+                eprint(
+                    f"[index] scanned={scanned} seq_rows={len(seq_rows)} gram_rows={len(gram_rows)}"
+                )
 
             if len(seq_rows) >= 2000 or len(gram_rows) >= 20000:
                 flush()
@@ -170,8 +181,8 @@ def build_offline_index(
     eprint(f"[index] done: sequences={scanned} db={index_db}")
 
 
-def _candidate_counts(db_path: Path, grams: Sequence[str]) -> Dict[str, int]:
-    counts: Dict[str, int] = {}
+def _candidate_counts(db_path: Path, grams: Sequence[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
     with sqlite3.connect(db_path) as con:
         for g in grams:
             for (aid,) in con.execute("SELECT aid FROM grams WHERE gram = ?", (g,)).fetchall():
@@ -187,7 +198,7 @@ def search_offline_index(
     rank: str = "strict",
     max_candidates: int = 400,
     grams_to_use: int = 3,
-) -> List[OeisHit]:
+) -> list[OeisHit]:
     """
     Search using the SQLite index:
       - build a few grams from the query (defaults: first 3 grams)
@@ -212,7 +223,7 @@ def search_offline_index(
     cand = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:max_candidates]
     cand_aids = [aid for aid, _ in cand]
 
-    hits: List[OeisHit] = []
+    hits: list[OeisHit] = []
     with sqlite3.connect(index_db) as con:
         for aid in cand_aids:
             row = con.execute("SELECT data FROM seq WHERE aid = ?", (aid,)).fetchone()
@@ -223,6 +234,16 @@ def search_offline_index(
             mlen, mat = best_subsequence_match(data_terms, list(terms))
             denom = max(1, min(len(terms), len(data_terms)))
             score = mlen / denom
-            hits.append(OeisHit(a_number=aid, name="", offset="", data_terms=data_terms, match_len=mlen, match_at=mat, score=score))
+            hits.append(
+                OeisHit(
+                    a_number=aid,
+                    name="",
+                    offset="",
+                    data_terms=data_terms,
+                    match_len=mlen,
+                    match_at=mat,
+                    score=score,
+                )
+            )
 
     return sort_hits(hits, rank=rank)[:max_hits]
