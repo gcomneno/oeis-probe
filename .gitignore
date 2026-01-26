@@ -11,3 +11,8 @@ build/
 oeis_hits.json
 artifacts/
 out/
+stripped.gz
+names.gz
+*.db
+.cache/
+data/
