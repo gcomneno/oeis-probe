@@ -26,16 +26,13 @@ from .offline_index import build_offline_index, search_offline_index
 
 
 def _default_cache_db() -> Path:
-    # ~/.cache/oeis_probe/oeis_cache.sqlite
     return Path.home() / ".cache" / "oeis_probe" / "oeis_cache.sqlite"
 
 
 def _hits_from_online(
     terms: Sequence[int], payload: object, *, max_hits: int, rank: str
 ) -> list[OeisHit]:
-    """
-    Backward-compatible wrapper: some versions accept `rank=...`, others don't.
-    """
+    """Compatibility wrapper: some historical versions accepted `rank=...`, others don't."""
     try:
         return hits_from_online_json(terms, payload, max_hits=max_hits, rank=rank)  # type: ignore[misc]
     except TypeError:
@@ -73,10 +70,7 @@ def _probe_online_relax(
     rank: str,
     min_match_len: int,
 ) -> list[OeisHit]:
-    """
-    Relax online search by shortening the query prefix until OEIS returns hits,
-    then keep only hits with match_len >= min_match_len.
-    """
+    """Relax online search by shortening the query prefix until OEIS returns hits."""
     for n in range(len(terms), max(min_match_len, 1) - 1, -1):
         prefix = list(terms[:n])
         hits = _probe_online_once(
@@ -96,7 +90,6 @@ def _probe_online_relax(
 def cmd_probe(ns: argparse.Namespace) -> int:
     terms = parse_terms(ns.terms)
 
-    # cache is online-only
     cache: OeisCache | None = None
     if not ns.no_cache:
         cache = OeisCache(Path(ns.cache_db))
@@ -178,7 +171,6 @@ def cmd_probe(ns: argparse.Namespace) -> int:
             best[h.a_number] = h
     hits = list(best.values())
 
-    # Sort hits with requested ranking
     hits = sort_hits(hits, rank=rank)[: ns.max_hits]
 
     # Fill missing names if we have a names file (useful for index hits too)
@@ -258,47 +250,46 @@ def cmd_index(ns: argparse.Namespace) -> int:
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_probe_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="oeis-probe", description="Tiny OEIS helper for sequence fingerprinting."
+        prog="oeis-probe",
+        description="Tiny OEIS helper for sequence fingerprinting.",
+        epilog="Subcommands: 'oeis-probe fetch A000045' and 'oeis-probe index --stripped stripped.gz --out oeis_index.sqlite'.",
     )
-    sub = p.add_subparsers(dest="cmd", required=False)
 
-    # probe (default)
-    p.add_argument(
-        "terms", nargs="?", help='Comma or space separated integer terms, e.g. "0,1,1,2,3,5"'
-    )
+    p.add_argument("terms", help='Comma or space separated integer terms, e.g. "0,1,1,2,3,5"')
     p.add_argument("--max-hits", type=int, default=10)
     p.add_argument("--rank", choices=["strict", "prefer-early"], default="strict")
     p.add_argument("--oeis-base", default=DEFAULT_OEIS_BASE)
     p.add_argument("--timeout", type=float, default=10.0)
 
-    # online controls
     p.add_argument("--no-online", action="store_true")
     p.add_argument("--relax-online", action="store_true")
     p.add_argument("--min-match-len", type=int, default=1)
 
-    # cache controls
     p.add_argument("--cache-db", default=str(_default_cache_db()))
     p.add_argument("--cache-ttl-days", type=int, default=DEFAULT_CACHE_TTL_DAYS)
     p.add_argument("--no-cache", action="store_true")
 
-    # offline controls
     p.add_argument("--offline-stripped", default=None)
     p.add_argument("--offline-names", default=None)
 
-    # offline index controls
     p.add_argument(
         "--offline-index", default=None, help="SQLite offline index created by 'oeis-probe index'."
     )
     p.add_argument("--index-max-candidates", type=int, default=400)
     p.add_argument("--index-grams", type=int, default=3)
 
-    # output
     p.add_argument("--json-out", default=None)
     p.add_argument("--explain-top", action="store_true")
 
-    # subcommand: fetch
+    return p
+
+
+def build_subcommand_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="oeis-probe")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
     p_fetch = sub.add_parser("fetch", help="Fetch OEIS JSON by A-number.")
     p_fetch.add_argument("a_number")
     p_fetch.add_argument("--oeis-base", default=DEFAULT_OEIS_BASE)
@@ -307,7 +298,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--cache-ttl-days", type=int, default=DEFAULT_CACHE_TTL_DAYS)
     p_fetch.add_argument("--no-cache", action="store_true")
 
-    # subcommand: index
     p_index = sub.add_parser("index", help="Build a lightweight SQLite index from stripped(.gz).")
     p_index.add_argument("--stripped", required=True, help="Path to stripped or stripped.gz")
     p_index.add_argument("--out", required=True, help="Output SQLite DB path")
@@ -328,22 +318,22 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    p = build_parser()
 
-    # If first arg is a subcommand, parse it as such.
     if argv and argv[0] in ("fetch", "index"):
-        ns = p.parse_args(argv)
+        sub = build_subcommand_parser()
+        ns = sub.parse_args(argv)
         if ns.cmd == "fetch":
             return cmd_fetch(ns)
         if ns.cmd == "index":
             return cmd_index(ns)
         return 1
 
-    # probe (default)
-    ns = p.parse_args(argv)
-    if not ns.terms:
-        p.print_help()
+    probe = build_probe_parser()
+    if not argv:
+        probe.print_help()
         return 2
+
+    ns = probe.parse_args(argv)
     return cmd_probe(ns)
 
 
