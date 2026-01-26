@@ -185,3 +185,9 @@ Dati OEIS: licenze e termini sul sito OEIS.
 
 ## Offline index (SQLite)
 ...
+
+## Artifacts locali (NON nel repo)
+Questo progetto usa la cartella `artifacts/` (ignorata da git) per contenere:
+- `artifacts/oeis/stripped.gz` e `artifacts/oeis/names.gz`
+- `artifacts/oeis/oeis_index.sqlite`
+Per popolarla: `make oeis-data` e poi `make index`.
