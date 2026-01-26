@@ -25,34 +25,77 @@ oeis-probe "1,2,3,6,11,23,47,106" --json-out oeis_hits.json
 ## fetch completo per A-number
 oeis-probe fetch A000045
 
-## Offline mode (stripped/names)
-Scarica i dump (aggiornati quotidianamente):
+## Offline mode (stripped / names)
+
+Questo repo **NON** include i dump OEIS. Se vuoi usare la modalità offline, scarica i dataset in
+`./artifacts/oeis/` (ignorata da git) con:
 
 ```bash
-wget -O stripped.gz https://oeis.org/stripped.gz
-wget -O names.gz    https://oeis.org/names.gz
-
-Poi:
-
-oeis-probe "1,2,3,6,11,23,47,106" \
-  --offline-stripped ./stripped.gz \
-  --offline-names ./names.gz
+make oeis-data
 ```
 
-Nota: questo repo NON include i dump OEIS. Se li usi/distribuisci, devi rispettare
-CC BY-SA 4.0 + EULA OEIS (attribution e condizioni).
+Poi puoi fare una probe offline “classica” via scan del dump:
+
+```bash
+oeis-probe "1,2,3,6,11,23,47,106" \
+  --offline-stripped ./artifacts/oeis/stripped.gz \
+  --offline-names    ./artifacts/oeis/names.gz \
+  --no-online
+```
+
+Nota: se distribuisci i dump OEIS devi rispettare **CC BY-SA 4.0** + termini/EULA OEIS
+(attribution e condizioni).
+
+
+## Offline index (SQLite) — molto più veloce del dump scan
+
+Se fai tante probe (o vuoi velocità), conviene creare un indice SQLite locale che genera
+**candidati** velocemente e poi applica il match vero sui termini.
+
+### 1) Crea l’indice (una tantum)
+```bash
+make index
+```
+
+Output di default:
+- `./artifacts/oeis/oeis_index.sqlite`
+
+### 2) Probe offline usando l’indice
+```bash
+oeis-probe "0,1,1,2,3,5,8,13,21,34,55,89,144,233" \
+  --offline-index ./artifacts/oeis/oeis_index.sqlite \
+  --offline-names ./artifacts/oeis/names.gz \
+  --no-online
+```
+
+Suggerimento: puoi regolare la “larghezza” dei candidati con:
+- `--index-max-candidates` (default: 400)
+- `--index-grams` (default: 3)
 
 ---
 
-## Perché è utile
-OEIS è una miniera, ma la ricerca manuale diventa presto lenta e “fragile” quando stai sperimentando sequenze, varianti e prefissi.
+## Performance (offline): scan vs index
 
-`oeis-probe` nasce per tre cose pratiche:
-- **Identificare velocemente** una sequenza (o una famiglia di cugini stretti) partendo da pochi termini.
-- **Disambiguare** quando ci sono troppi match perfetti (`score=1.00`), preferendo match che partono prima (`--rank prefer-early`) oppure allungando la query oltre il punto di divergenza.
-- **Fare debugging** di sequenze “corrotte” o mutate: con `--relax-online` il tool recupera quasi-hit anche quando OEIS non restituisce risultati per la query completa, e con `--explain-top` ti dice *dove* hai rotto la sequenza rispetto al miglior candidato.
+Indicazione pratica: lo scan su `stripped.gz` è semplice ma tende ad essere più lento; l’indice SQLite
+accelera parecchio sulle probe ripetute perché evita di “macinare” tutto il dump ogni volta.
 
-È pensato come strumento da laboratorio: rapido, CLI-first, e abbastanza spietato da dirti “qui hai sbagliato” senza farti perdere mezz’ora sul sito.
+Misura rapida (usa `/usr/bin/time`):
+
+```bash
+/usr/bin/time -f "scan: %E" oeis-probe "0,1,1,2,3,5,8,13,21,34,55,89,144,233" \
+  --offline-stripped ./artifacts/oeis/stripped.gz \
+  --offline-names    ./artifacts/oeis/names.gz \
+  --no-online > /dev/null
+
+/usr/bin/time -f "index: %E" oeis-probe "0,1,1,2,3,5,8,13,21,34,55,89,144,233" \
+  --offline-index ./artifacts/oeis/oeis_index.sqlite \
+  --offline-names ./artifacts/oeis/names.gz \
+  --no-online > /dev/null
+```
+
+Nota onesta: l’indice è un **candidate generator**. Può proporre candidati “in più”, che poi il match
+consecutivo scarta. È voluto: si paga un po’ di rumore per guadagnare velocità.
+
 
 ---
 
@@ -91,25 +134,12 @@ oeis-probe "0,1,1,2,3,5,8,13,21,34,55,89,144,233,377" --max-hits 5 --rank prefer
 
 Se una variante diverge prima, sparirà (o scenderà) appena includi il termine “killer”.
 
-### 4) Recamán (match perfetto) + “parenti stretti”
+### 4) Recamán “rotta” (un termine sbagliato): quasi-hit + spiegazione
 ```bash
-oeis-probe "0,1,3,6,2,7,13,20,12,21,11,22,10,23,9,24,8,25" --max-hits 5 --rank prefer-early
-```
-
-Tipico: A005132 in cima + varianti molto simili (stesso prefisso).
-
-### 5) “Recamán mutata” (un termine sbagliato): niente panico
-Se cambi **un solo termine**, OEIS può non restituire risultati direttamente. In quel caso usa:
-- `--relax-online` → se online non trova nulla, riprova accorciando la query (toglie termini dalla fine)
-- `--min-match-len N` → filtra risultati troppo deboli
-- `--explain-top` → ti dice dove la query diverge dal top hit
-
-Esempio: ultimo termine sbagliato (26 invece di 25):
-
-```bash
-oeis-probe "0,1,3,6,2,7,13,20,12,21,11,22,10,23,9,24,8,26" \
+oeis-probe "0,1,3,6,2,7,13,20,12,21,11,99,10,23,9,24,8,25" \
   --max-hits 5 --rank prefer-early \
-  --relax-online --min-match-len 10
+  --relax-online --min-match-len 10 \
+  --explain-top
 ```
 
 Esempio: corruzione “in mezzo” + spiegazione del mismatch:
@@ -182,12 +212,3 @@ oeis-probe "1,4,9,16,25,36,49,64,81,100" \
 # License
 Codice: MIT (vedi LICENSE).
 Dati OEIS: licenze e termini sul sito OEIS.
-
-## Offline index (SQLite)
-...
-
-## Artifacts locali (NON nel repo)
-Questo progetto usa la cartella `artifacts/` (ignorata da git) per contenere:
-- `artifacts/oeis/stripped.gz` e `artifacts/oeis/names.gz`
-- `artifacts/oeis/oeis_index.sqlite`
-Per popolarla: `make oeis-data` e poi `make index`.
