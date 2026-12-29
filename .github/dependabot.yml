@@ -25,3 +25,7 @@ updates:
     rebase-strategy: "auto"
     labels:
       - "dependencies"
+    groups:
+      codeql:
+        patterns:
+          - "github/codeql-action/*"
